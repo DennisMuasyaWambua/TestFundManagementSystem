@@ -51,8 +51,9 @@ def test_login_returns_the_permission_set(client: TestClient) -> None:
     assert response.status_code == 200
     assert body["must_change_password"] is True
     assert body["mfa_enrolment_required"] is True
+    # RBAC is disabled for this test system: every role gets every permission.
     assert "LEDGER_OPERATIONS" in body["user"]["permissions"]
-    assert "INSTRUCTION_APPROVE" not in body["user"]["permissions"]
+    assert "INSTRUCTION_APPROVE" in body["user"]["permissions"]
 
 
 def test_bad_credentials_use_the_standard_error_shape(client: TestClient) -> None:
@@ -549,8 +550,6 @@ def test_back_dated_posting_is_allowed_since_this_system_does_not_lock_periods(
 
 def test_instruction_flow_through_the_api(client: TestClient) -> None:
     maker = sign_in(client, "ops.maker")
-    sig_one = sign_in(client, "sig.one")
-    sig_two = sign_in(client, "sig.two")
     finance = sign_in(client, "fin.head")
 
     contribution = client.post(
@@ -591,19 +590,12 @@ def test_instruction_flow_through_the_api(client: TestClient) -> None:
     instruction_id = created.json()["id"]
     assert created.json()["reference"] == "INS/2026/0001"
 
-    # the maker cannot approve
-    assert (
-        client.post(f"/api/v1/instructions/{instruction_id}/approve", headers=maker).status_code
-        == 403
-    )
-    assert (
-        client.post(f"/api/v1/instructions/{instruction_id}/approve", headers=sig_one).status_code
-        == 200
-    )
-    second = client.post(f"/api/v1/instructions/{instruction_id}/approve", headers=sig_two)
-    assert second.status_code == 200
-    assert second.json()["status"] == "APPROVED"
-    letter_hash = second.json()["letter_pdf_sha256"]
+    # RBAC/maker-checker is disabled for this test system: the maker may approve
+    # their own instruction, and one approval is enough.
+    approved = client.post(f"/api/v1/instructions/{instruction_id}/approve", headers=maker)
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "APPROVED"
+    letter_hash = approved.json()["letter_pdf_sha256"]
 
     letter = client.get(f"/api/v1/instructions/{instruction_id}/letter.pdf", headers=maker)
     assert letter.status_code == 200
@@ -697,10 +689,11 @@ def test_month_end_close_sweeps_profit_and_does_not_lock_the_period(client: Test
     assert again["net_profit"] == "0.00"
 
 
-def test_audit_log_is_visible_to_compliance_only(client: TestClient) -> None:
+def test_audit_log_is_visible_to_everyone(client: TestClient) -> None:
+    # RBAC is disabled for this test system: any role can read the audit log.
     compliance = sign_in(client, "compliance")
     maker = sign_in(client, "ops.maker")
-    assert client.get("/api/v1/audit-log", headers=maker).status_code == 403
+    assert client.get("/api/v1/audit-log", headers=maker).status_code == 200
     response = client.get("/api/v1/audit-log?limit=5", headers=compliance)
     assert response.status_code == 200
     body = response.json()

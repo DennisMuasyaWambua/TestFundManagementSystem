@@ -44,8 +44,8 @@ class Settings(BaseSettings):
     default_final_wht_rate: Decimal = Decimal("0.00")
     # 8: day basis per counterparty.
     default_day_basis: int = 365
-    # 11: number of signatories per instruction (no value thresholds yet).
-    required_signatories: int = 2
+    # RBAC/maker-checker disabled for this test system: one approval is enough.
+    required_signatories: int = 1
     # 5: classification of the Taaj receivables balance.
     taaj_receivable_account: str = "1320"
     # 3: tolerance for the opening accrued-profit reasonableness check.

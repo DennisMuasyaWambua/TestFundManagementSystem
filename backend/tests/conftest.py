@@ -232,8 +232,8 @@ def run_instruction(
     signatories: tuple[str, str] = ("sig.one", "sig.two"),
     settler: str = "fin.head",
 ) -> object:
-    """Drive one instruction end to end: create, two approvals, send, settle."""
-    from app.models import InstructionType, User
+    """Drive one instruction end to end: create, approval(s), send, settle."""
+    from app.models import InstructionStatus, InstructionType, User
     from app.services import instructions as ins
 
     instruction = ins.create(
@@ -251,9 +251,11 @@ def run_instruction(
         params=params,
     )
     for signatory in signatories:
+        if instruction.status is not InstructionStatus.PENDING_APPROVAL:
+            break
         user = db.get(User, signatory)
         assert user is not None
-        ins.approve(db, instruction.id, approver=user)
+        instruction = ins.approve(db, instruction.id, approver=user)
     ins.mark_sent(
         db,
         instruction.id,

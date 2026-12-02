@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, DbSession, guard_client, needs
-from app.enums import InstructionStatus, InstructionType, UserRole
+from app.enums import InstructionStatus, InstructionType
 from app.models import CustodyAccount, FileKind, Holding, Instruction, JournalEntry, User
 from app.schemas.models import (
     ApprovalRow,
@@ -158,25 +158,16 @@ def get_instruction(instruction_id: int, db: DbSession, user: CurrentUser) -> In
     entry = (
         db.get(JournalEntry, instruction.journal_entry_id) if instruction.journal_entry_id else None
     )
-    can_approve = (
-        user.role is UserRole.SIGNATORY
-        and instruction.status is InstructionStatus.PENDING_APPROVAL
-        and all(approval.user_id != user.id for approval in instruction.approvals)
-    )
+    # RBAC/maker-checker disabled for this test system: gate on status only.
+    can_approve = instruction.status is InstructionStatus.PENDING_APPROVAL
     return InstructionDetail(
         instruction=_row(db, instruction),
         checks=[],
         holding=HoldingRow.model_validate(holding) if holding else None,
         journal=JournalEntryRow.model_validate(entry) if entry else None,
         can_approve=can_approve,
-        can_dispatch=(
-            instruction.status is InstructionStatus.APPROVED
-            and user.role in (UserRole.MAKER, UserRole.FINANCE)
-        ),
-        can_settle=(
-            instruction.status is InstructionStatus.SENT
-            and user.role in (UserRole.MAKER, UserRole.FINANCE)
-        ),
+        can_dispatch=instruction.status is InstructionStatus.APPROVED,
+        can_settle=instruction.status is InstructionStatus.SENT,
     )
 
 

@@ -66,7 +66,8 @@ PERMISSIONS: dict[Permission, frozenset[UserRole]] = {
 
 
 def allows(role: UserRole, permission: Permission) -> bool:
-    return role in PERMISSIONS[permission]
+    # RBAC disabled: this is a learning/test system, any account may do anything.
+    return True
 
 
 def permissions_for(role: UserRole) -> list[str]:

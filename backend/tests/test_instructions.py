@@ -10,9 +10,7 @@ from app.errors import (
     BusinessRule,
     Conflict,
     InsufficientCash,
-    MakerCheckerBreach,
     OnboardingIncomplete,
-    PermissionDenied,
 )
 from app.models import (
     HoldingStatus,
@@ -170,25 +168,20 @@ def test_profit_payout_cannot_exceed_profit_owed(seeded: Session) -> None:
         )
 
 
-def test_maker_cannot_approve_and_a_signatory_cannot_sign_twice(seeded: Session) -> None:
+def test_any_account_can_approve_and_one_approval_is_enough(seeded: Session) -> None:
+    """RBAC/maker-checker is disabled for this test system: any role (including the
+    maker, or an admin) may approve, and a single approval settles the instruction."""
     funded(seeded)
     instruction = raise_wakala(seeded)
 
-    maker_as_signatory = user(seeded, "ops.maker")
-    with pytest.raises(PermissionDenied):
-        ins.approve(seeded, instruction.id, approver=maker_as_signatory)
-
-    ins.approve(seeded, instruction.id, approver=user(seeded, "sig.one"))
-    with pytest.raises(MakerCheckerBreach, match="twice"):
-        ins.approve(seeded, instruction.id, approver=user(seeded, "sig.one"))
-
-    with pytest.raises(PermissionDenied):
-        ins.approve(seeded, instruction.id, approver=user(seeded, "admin"))
-
-    ins.approve(seeded, instruction.id, approver=user(seeded, "sig.two"))
+    ins.approve(seeded, instruction.id, approver=user(seeded, "ops.maker"))
     seeded.refresh(instruction)
     assert instruction.status is InstructionStatus.APPROVED
     assert instruction.letter_pdf_sha256 is not None
+
+    # once approved, the instruction cannot be approved again
+    with pytest.raises(Conflict):
+        ins.approve(seeded, instruction.id, approver=user(seeded, "admin"))
 
 
 def test_a_signatory_who_is_the_maker_can_approve_their_own(seeded: Session) -> None:
@@ -211,15 +204,12 @@ def test_a_signatory_who_is_the_maker_can_approve_their_own(seeded: Session) -> 
     assert len(instruction.approvals) == 1
 
 
-def test_sending_needs_two_approvals_and_a_scan(seeded: Session) -> None:
+def test_sending_needs_an_approval_and_a_scan(seeded: Session) -> None:
     funded(seeded)
     instruction = raise_wakala(seeded)
     with pytest.raises(Conflict):
         ins.mark_sent(seeded, instruction.id, user_id="ops.maker", signed_copy_sha256="a" * 64)
     ins.approve(seeded, instruction.id, approver=user(seeded, "sig.one"))
-    with pytest.raises(Conflict):
-        ins.mark_sent(seeded, instruction.id, user_id="ops.maker", signed_copy_sha256="a" * 64)
-    ins.approve(seeded, instruction.id, approver=user(seeded, "sig.two"))
     with pytest.raises(BusinessRule, match="scanned signed letter"):
         ins.mark_sent(seeded, instruction.id, user_id="ops.maker", signed_copy_sha256="")
     ins.mark_sent(seeded, instruction.id, user_id="ops.maker", signed_copy_sha256="a" * 64)
@@ -240,7 +230,6 @@ def test_settlement_requires_sent_and_the_exact_amount(seeded: Session) -> None:
             amount=Decimal("500000.00"),
         )
     ins.approve(seeded, instruction.id, approver=user(seeded, "sig.one"))
-    ins.approve(seeded, instruction.id, approver=user(seeded, "sig.two"))
     ins.mark_sent(seeded, instruction.id, user_id="ops.maker", signed_copy_sha256="a" * 64)
 
     with pytest.raises(BusinessRule, match="confirmed"):
@@ -289,7 +278,6 @@ def test_nothing_is_booked_before_the_custodian_confirms(seeded: Session) -> Non
     funded(seeded)
     instruction = raise_wakala(seeded)
     ins.approve(seeded, instruction.id, approver=user(seeded, "sig.one"))
-    ins.approve(seeded, instruction.id, approver=user(seeded, "sig.two"))
     ins.mark_sent(seeded, instruction.id, user_id="ops.maker", signed_copy_sha256="a" * 64)
     # approved and sent, but not settled: the ledger has only the contribution
     assert balances.balance(seeded, client_id=CLIENT, account_code="1150") == Decimal("1000000.00")
@@ -312,7 +300,6 @@ def test_letter_bytes_and_hash_are_reproducible(seeded: Session) -> None:
     funded(seeded)
     instruction = raise_wakala(seeded)
     ins.approve(seeded, instruction.id, approver=user(seeded, "sig.one"))
-    ins.approve(seeded, instruction.id, approver=user(seeded, "sig.two"))
     seeded.refresh(instruction)
 
     first = letters_svc.render(seeded, instruction)
@@ -329,7 +316,6 @@ def test_letter_names_the_client_the_agreements_and_the_two_signatories(
     funded(seeded)
     instruction = raise_wakala(seeded)
     ins.approve(seeded, instruction.id, approver=user(seeded, "sig.one"))
-    ins.approve(seeded, instruction.id, approver=user(seeded, "sig.two"))
     seeded.refresh(instruction)
     letter = letters_svc.render(seeded, instruction)
 

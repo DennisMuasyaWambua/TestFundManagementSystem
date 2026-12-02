@@ -1,8 +1,9 @@
-"""Hand-written journals, under maker-checker.
+"""Hand-written journals.
 
-A finance user proposes the lines; a *different* finance user approves them, and only
-then is anything posted.  Correcting an existing entry is a reversal, which lives in
-``app.ledger.reversal``; this is for entries that have no automated source at all.
+A user proposes the lines; an approval posts them. RBAC/maker-checker is disabled
+for this test system, so the same account may prepare and approve. Correcting an
+existing entry is a reversal, which lives in ``app.ledger.reversal``; this is for
+entries that have no automated source at all.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.errors import BusinessRule, Conflict, MakerCheckerBreach, NotFound
+from app.errors import BusinessRule, Conflict, NotFound
 from app.ledger.posting import LineDraft, post
 from app.models import ApprovalStatus, Client, JournalEntry, LedgerEvent, ManualJournal, utcnow
 from app.money import ZERO, money
@@ -88,10 +89,6 @@ def approve(
         raise NotFound(f"unknown manual journal {journal_id}", journal_id=journal_id)
     if row.status is not ApprovalStatus.PENDING:
         raise Conflict(f"manual journal {journal_id} is {row.status}", status=str(row.status))
-    if row.prepared_by == approver_id:
-        raise MakerCheckerBreach(
-            "the person who prepared a manual journal cannot approve it", journal_id=journal_id
-        )
 
     client = db.get(Client, row.client_id)
     assert client is not None
@@ -141,8 +138,6 @@ def reject(db: Session, journal_id: int, *, approver_id: str, reason: str) -> Ma
         raise NotFound(f"unknown manual journal {journal_id}", journal_id=journal_id)
     if row.status is not ApprovalStatus.PENDING:
         raise Conflict(f"manual journal {journal_id} is {row.status}", status=str(row.status))
-    if row.prepared_by == approver_id:
-        raise MakerCheckerBreach("the preparer cannot reject their own manual journal")
     if not reason.strip():
         raise BusinessRule("a rejection needs a reason")
     row.status = ApprovalStatus.REJECTED

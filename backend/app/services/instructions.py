@@ -1,15 +1,14 @@
 """The custody instruction lifecycle -- the only way money leaves a client account.
 
-PENDING_APPROVAL -> (two signatory approvals) -> APPROVED
+PENDING_APPROVAL -> (one approval) -> APPROVED
 APPROVED -> (wet-signed letter scanned and uploaded) -> SENT
 SENT -> (custodian confirmation, for exactly the instructed amount) -> SETTLED
 
 Only the move to SETTLED touches the ledger.  Until the custodian confirms, nothing is
 booked: the money has not moved.
 
-This test system does not stop the person who prepared an instruction from also
-being one of its two signatories -- see approve() below. The same signatory still
-cannot sign twice, since that is enforced by a database constraint as well.
+RBAC and maker-checker are disabled for this test/learning system: any account may
+prepare, approve, dispatch and settle an instruction end-to-end -- see approve() below.
 """
 
 from __future__ import annotations
@@ -30,7 +29,6 @@ from app.errors import (
     MakerCheckerBreach,
     NotFound,
     OnboardingIncomplete,
-    PermissionDenied,
 )
 from app.ledger import balances
 from app.ledger.posting import PostingContext, build_lines, post
@@ -52,7 +50,6 @@ from app.models import (
     RecordStatus,
     ReferenceSequence,
     User,
-    UserRole,
     utcnow,
 )
 from app.money import ZERO, money, round_money
@@ -571,16 +568,6 @@ def approve(db: Session, instruction_id: int, *, approver: User) -> Instruction:
             f"instruction {instruction.reference} is {instruction.status}",
             status=str(instruction.status),
         )
-    if approver.role is not UserRole.SIGNATORY:
-        raise PermissionDenied(
-            "only an authorised signatory may approve an instruction", role=str(approver.role)
-        )
-    if any(approval.user_id == approver.id for approval in instruction.approvals):
-        raise MakerCheckerBreach(
-            "the same signatory cannot approve an instruction twice",
-            instruction_id=instruction_id,
-        )
-
     db.add(
         InstructionApproval(
             instruction_id=instruction.id,
@@ -630,10 +617,6 @@ def reject(db: Session, instruction_id: int, *, user: User, reason: str) -> Inst
         raise Conflict(
             f"instruction {instruction.reference} is {instruction.status}",
             status=str(instruction.status),
-        )
-    if user.role is not UserRole.SIGNATORY:
-        raise PermissionDenied(
-            "only an authorised signatory may reject an instruction", role=str(user.role)
         )
     if not reason.strip():
         raise BusinessRule("a rejection needs a reason")
@@ -867,25 +850,25 @@ def letter_for(db: Session, instruction_id: int) -> letters_svc.Letter:
 
 
 def awaiting(db: Session, user: User) -> list[Instruction]:
-    """The instructions this user can act on right now."""
-    if user.role is UserRole.SIGNATORY:
-        rows = db.execute(
-            select(Instruction)
-            .where(Instruction.status == InstructionStatus.PENDING_APPROVAL)
-            .order_by(Instruction.value_date, Instruction.id)
-        ).scalars()
-        return [
-            row for row in rows if all(approval.user_id != user.id for approval in row.approvals)
-        ]
-    if user.role in (UserRole.MAKER, UserRole.FINANCE):
-        return list(
-            db.execute(
-                select(Instruction)
-                .where(Instruction.status.in_([InstructionStatus.APPROVED, InstructionStatus.SENT]))
-                .order_by(Instruction.value_date, Instruction.id)
-            ).scalars()
+    """The instructions this user can act on right now.
+
+    RBAC/maker-checker is disabled for this test system, so any account can act on
+    anything -- this returns every instruction awaiting approval, dispatch or settlement.
+    """
+    rows = db.execute(
+        select(Instruction)
+        .where(
+            Instruction.status.in_(
+                [
+                    InstructionStatus.PENDING_APPROVAL,
+                    InstructionStatus.APPROVED,
+                    InstructionStatus.SENT,
+                ]
+            )
         )
-    return []
+        .order_by(Instruction.value_date, Instruction.id)
+    ).scalars()
+    return list(rows)
 
 
 __all__ = [
